@@ -2,7 +2,7 @@ local _, ns = ...
 local F = ns[2]
 local M = F.RegisterModule("ShiftRight", "ShiftRight")
 
-local pairs, type = pairs, type
+local pairs, ipairs, type = pairs, ipairs, type
 
 local C_Timer_After = C_Timer.After
 
@@ -15,10 +15,6 @@ local IsShiftKeyDown = IsShiftKeyDown
 local hooksecurefunc = hooksecurefunc
 
 local BACKPACK, REAGENT_BAG = Enum.BagIndex.Backpack, Enum.BagIndex.ReagentBag
-local CHARACTER_BANK_FIRST = Enum.BagIndex.CharacterBankTab_1
-local CHARACTER_BANK_LAST = Enum.BagIndex.CharacterBankTab_6
-local ACCOUNT_BANK_FIRST = Enum.BagIndex.AccountBankTab_1
-local ACCOUNT_BANK_LAST = Enum.BagIndex.AccountBankTab_5
 
 local hookDelayPending
 local containerButtonOriginals = {}
@@ -32,10 +28,6 @@ end
 -- 只處理背包格、角色銀行 tab、戰隊銀行 tab
 local function IsPlayerBag(containerID)
 	return containerID and containerID >= BACKPACK and containerID <= REAGENT_BAG
-end
-
-local function IsAccountBankTab(containerID)
-	return containerID and containerID >= ACCOUNT_BANK_FIRST and containerID <= ACCOUNT_BANK_LAST
 end
 
 -- 排除被鎖住的格子
@@ -104,15 +96,6 @@ local function MoveMatchingItemsFromBags(button, mouseButton)
 	return true
 end
 
--- 判斷從哪個銀行分頁提取
-local function GetBankTabRange(bankType, bankTabID)
-	if bankType == Enum.BankType.Account or IsAccountBankTab(bankTabID) then
-		return ACCOUNT_BANK_FIRST, ACCOUNT_BANK_LAST
-	end
-
-	return CHARACTER_BANK_FIRST, CHARACTER_BANK_LAST
-end
-
 -- 從銀行提取至背包
 local function MoveMatchingItemsFromBank(button, mouseButton)
 	if not IsShiftRightClick(mouseButton) then return false end
@@ -122,8 +105,9 @@ local function MoveMatchingItemsFromBank(button, mouseButton)
 	local itemID = GetUnlockedItemID(bankTabID, slotID)
 	if not itemID then return false end
 
-	local firstContainerID, lastContainerID = GetBankTabRange(button:GetBankType(), bankTabID)
-	UseMatchingItemsInRange(firstContainerID, lastContainerID, itemID)
+	for _, tabID in ipairs(C_Bank.FetchPurchasedBankTabIDs(button:GetBankType())) do
+		UseMatchingItemsInContainer(tabID, itemID)
+	end
 	return true
 end
 
@@ -136,12 +120,13 @@ local function ContainerOnModifiedClick(self, button)
 	end
 end
 
-local function BankOnModifiedClick(self, button)
-	if MoveMatchingItemsFromBank(self, button) then return end
+local function BankOnModifiedClick(self)
+	-- 原生銀行不再傳按鍵參數，從當次點擊取得，保留原本的修改點擊入口。
+	if MoveMatchingItemsFromBank(self, GetMouseButtonClicked()) then return end
 
 	local original = bankButtonOriginals[self] or BankPanelItemButtonMixin.OnModifiedClick
 	if original then
-		return original(self, button)
+		return original(self)
 	end
 end
 
