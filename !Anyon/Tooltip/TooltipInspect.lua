@@ -7,7 +7,7 @@ local RESPONSE_TIMEOUT, FAILURE_DELAY, FOREIGN_DELAY = 5, 10, 3
 
 local cache, retryAt, pruneAt
 local wantedUnit, wantedGUID, wantedCallback, wantedCheck
-local pendingGUID, timer, sending
+local pending, timer, sending
 local lastRequestAt, lastForeignAt
 local OnInspectReady, Drive
 
@@ -44,16 +44,10 @@ local function StopTimer()
 	end
 end
 
-local function DropPending()
-	if pendingGUID then
-		pendingGUID = nil
-		F.UnregisterEvent("INSPECT_READY", OnInspectReady)
-	end
-end
-
 function M:Cancel()
 	StopTimer()
-	DropPending()
+	pending = nil
+	if wantedGUID then F.UnregisterEvent("INSPECT_READY", OnInspectReady) end
 	wantedUnit, wantedGUID, wantedCallback, wantedCheck = nil, nil, nil, nil
 end
 
@@ -100,7 +94,7 @@ function M:GetItemLevel(unit, guid)
 end
 
 local function FailedRequest()
-	DropPending()
+	pending = nil
 	retryAt[wantedGUID] = GetTime() + FAILURE_DELAY
 	Arm(FAILURE_DELAY)
 end
@@ -110,7 +104,7 @@ Drive = function()
 	if not ValidateWanted() then return end
 	local now = GetTime()
 	PruneExpired(now)
-	if pendingGUID then
+	if pending then
 		FailedRequest()
 		return
 	end
@@ -133,21 +127,20 @@ Drive = function()
 		return
 	end
 
-	pendingGUID = wantedGUID
-	F.RegisterEvent("INSPECT_READY", OnInspectReady)
+	pending = true
 	lastRequestAt = now
 	sending = true
 	NotifyInspect(wantedUnit)
 	sending = false
-	if pendingGUID then Arm(RESPONSE_TIMEOUT) end
+	if pending then Arm(RESPONSE_TIMEOUT) end
 end
 
 OnInspectReady = function(_, guid)
-	if issecretvalue(guid) or not pendingGUID or guid ~= pendingGUID then return end
+	if issecretvalue(guid) or not wantedGUID or guid ~= wantedGUID then return end
 	if not ValidateWanted() then return end
 	local level = C_PaperDollInfo.GetInspectItemLevel(wantedUnit)
 	if issecretvalue(level) or not level or level <= 0 then
-		FailedRequest()
+		if pending then FailedRequest() end
 		return
 	end
 
@@ -178,22 +171,24 @@ function M:Request(unit, guid, onReady, isWanted)
 		self:Cancel()
 		return
 	end
+	-- 需求存在時也接收同玩家的外部或晚到回覆，不必另發一次請求。
+	F.RegisterEvent("INSPECT_READY", OnInspectReady)
 	if not timer and not InspectIsBusy() then Arm(0) end
 end
 
 local function OnExternalInspect()
 	if sending then return end
 	lastForeignAt = GetTime()
-	-- 不清除共享檢視資料；外部接手後只撤回自己的 pending 與回呼。
+	-- 不清除共享資料；撤回自發 pending，保留需求以接收同玩家回覆。
 	StopTimer()
-	DropPending()
+	pending = nil
 	if wantedGUID then
 		if ValidateWanted() then Arm(FOREIGN_DELAY) end
 	end
 end
 
 local function ResumeWanted()
-	if wantedGUID and ValidateWanted() and not timer and not pendingGUID and not InspectIsBusy() then
+	if wantedGUID and ValidateWanted() and not timer and not pending and not InspectIsBusy() then
 		Arm(0)
 	end
 end
